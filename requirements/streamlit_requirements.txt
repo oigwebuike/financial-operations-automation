@@ -1,0 +1,88 @@
+# Streamlit Financial Operations Dashboard Requirements
+# Core framework
+streamlit==1.28.1
+
+# Data processing and analysis
+pandas==2.1.1
+numpy==1.24.3
+
+# Payment and billing integrations
+stripe==7.8.0
+requests==2.31.0
+
+# Visualization libraries
+plotly==5.17.0
+plotly-express==0.4.1
+seaborn==0.12.2
+matplotlib==3.7.2
+
+# Machine learning and analytics
+scikit-learn==1.3.0
+
+# Additional data analysis
+scipy==1.11.3
+
+# File handling and I/O
+openpyxl==3.1.2  # For Excel file support
+xlsread==1.0.0   # Additional Excel support
+
+# Date/time handling
+python-dateutil==2.8.2
+
+# Environment and configuration
+python-dotenv==1.0.0
+
+# Type hints and utilities
+typing-extensions==4.8.0
+
+# Data validation (optional)
+pydantic==2.4.2
+
+# Statistical analysis (optional)
+statsmodels==0.14.0
+
+# Time series analysis (optional)
+prophet==1.1.4
+
+# Advanced visualization (optional)
+altair==5.1.2
+bokeh==3.2.2
+
+# PDF generation for reports (optional)
+reportlab==4.0.4
+weasyprint==60.0
+
+# Excel report generation (optional)
+xlsxwriter==3.1.9
+
+# CSV handling improvements
+chardet==5.2.0  # Character encoding detection
+
+# Development dependencies (optional)
+pytest==7.4.2
+black==23.9.1
+flake8==6.1.0
+
+# Production deployment (optional)
+streamlit-authenticator==0.2.3  # For authentication
+streamlit-aggrid==0.3.4        # Enhanced data grids
+
+# Database connections (if needed)
+# sqlalchemy==2.0.21
+# psycopg2-binary==2.9.7  # PostgreSQL
+# pymongo==4.5.0          # MongoDB
+
+# Cloud storage (if needed)
+# boto3==1.29.7           # AWS S3
+# google-cloud-storage==2.10.0  # Google Cloud Storage
+
+# API rate limiting and caching
+# streamlit-cache==0.1.3
+# redis==5.0.1
+
+# Monitoring (production)
+# sentry-sdk==1.38.0
+
+# Performance monitoring
+# memory-profiler==0.61.0
+# psutil==5.9.6

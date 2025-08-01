@@ -1,0 +1,727 @@
+{
+  "project_name": "Intelligent Revenue Recovery & Customer Health Automation",
+  "description": "Make.com automation workflows for financial operations integrating Stripe and Chargebee",
+  "version": "1.0",
+  "scenarios": [
+    {
+      "scenario_id": "failed_payment_recovery",
+      "name": "Failed Payment Recovery Automation",
+      "trigger": "Stripe Webhook - Payment Failed",
+      "priority": "Critical",
+      "estimated_setup_time": "45 minutes",
+      "business_impact": "High - Recovers 25-40% of failed payments",
+      "modules": [
+        {
+          "module_id": 1,
+          "name": "Stripe Webhook Listener",
+          "type": "webhook",
+          "service": "Stripe",
+          "configuration": {
+            "webhook_events": [
+              "payment_intent.payment_failed",
+              "invoice.payment_failed",
+              "charge.failed"
+            ],
+            "webhook_url": "https://hook.eu1.make.com/your-webhook-id",
+            "security": "stripe_signature_verification"
+          },
+          "outputs": [
+            "customer_id",
+            "payment_intent_id",
+            "amount",
+            "currency",
+            "failure_reason",
+            "payment_method_id",
+            "attempt_count"
+          ]
+        },
+        {
+          "module_id": 2,
+          "name": "Get Customer Details from Chargebee",
+          "type": "api_call",
+          "service": "Chargebee",
+          "configuration": {
+            "endpoint": "/customers/{{1.customer_id}}",
+            "method": "GET",
+            "headers": {
+              "Authorization": "Basic {{chargebee_api_key}}"
+            }
+          },
+          "outputs": [
+            "customer_email",
+            "customer_name",
+            "subscription_id",
+            "plan_id",
+            "customer_segment",
+            "mrr_value"
+          ]
+        },
+        {
+          "module_id": 3,
+          "name": "Calculate Customer Risk Score",
+          "type": "custom_function",
+          "configuration": {
+            "function_logic": {
+              "base_score": 0,
+              "factors": {
+                "payment_failures": "{{1.attempt_count}} * 15",
+                "customer_value": "{{2.mrr_value}} > 100 ? -10 : +20",
+                "subscription_age": "days_since_subscription_start < 90 ? +25 : -5",
+                "payment_method": "{{1.failure_reason}} === 'insufficient_funds' ? +30 : +15"
+              },
+              "risk_categories": {
+                "low": "0-30",
+                "medium": "31-60", 
+                "high": "61-80",
+                "critical": "81-100"
+              }
+            }
+          },
+          "outputs": [
+            "risk_score",
+            "risk_category",
+            "recommended_action"
+          ]
+        },
+        {
+          "module_id": 4,
+          "name": "Route by Risk Level",
+          "type": "router",
+          "configuration": {
+            "routes": [
+              {
+                "route_id": "low_risk",
+                "condition": "{{3.risk_score}} <= 30",
+                "action": "automated_retry_only"
+              },
+              {
+                "route_id": "medium_risk", 
+                "condition": "{{3.risk_score}} > 30 && {{3.risk_score}} <= 60",
+                "action": "automated_retry_plus_email"
+              },
+              {
+                "route_id": "high_risk",
+                "condition": "{{3.risk_score}} > 60 && {{3.risk_score}} <= 80", 
+                "action": "manual_intervention_required"
+              },
+              {
+                "route_id": "critical_risk",
+                "condition": "{{3.risk_score}} > 80",
+                "action": "immediate_personal_outreach"
+              }
+            ]
+          }
+        },
+        {
+          "module_id": "5a",
+          "name": "Schedule Automated Retry (Low Risk)",
+          "type": "api_call",
+          "service": "Stripe",
+          "route": "low_risk",
+          "configuration": {
+            "endpoint": "/payment_intents/{{1.payment_intent_id}}/confirm",
+            "method": "POST",
+            "delay": "24_hours",
+            "max_attempts": 3,
+            "headers": {
+              "Authorization": "Bearer {{stripe_secret_key}}"
+            }
+          }
+        },
+        {
+          "module_id": "5b",
+          "name": "Send Recovery Email (Medium Risk)",
+          "type": "email",
+          "service": "Email",
+          "route": "medium_risk",
+          "configuration": {
+            "to": "{{2.customer_email}}",
+            "subject": "Payment Update Required - {{2.customer_name}}",
+            "template": "payment_failed_recovery",
+            "personalization": {
+              "customer_name": "{{2.customer_name}}",
+              "amount": "{{1.amount}}",
+              "plan_name": "{{2.plan_id}}",
+              "retry_link": "{{billing_portal_url}}"
+            },
+            "send_delay": "2_hours"
+          }
+        },
+        {
+          "module_id": "5c",
+          "name": "Create High Priority Ticket (High Risk)",
+          "type": "api_call",
+          "service": "Zendesk",
+          "route": "high_risk",
+          "configuration": {
+            "endpoint": "/tickets",
+            "method": "POST",
+            "body": {
+              "ticket": {
+                "subject": "URGENT: High-Value Customer Payment Failed - {{2.customer_name}}",
+                "description": "Customer {{2.customer_name}} (MRR: ${{2.mrr_value}}) has failed payment. Risk Score: {{3.risk_score}}. Immediate intervention required.",
+                "priority": "urgent",
+                "type": "problem",
+                "assignee": "billing_team_lead",
+                "tags": ["payment_failed", "high_risk", "revenue_at_risk"]
+              }
+            }
+          }
+        },
+        {
+          "module_id": "5d",
+          "name": "Slack Alert + Calendar Booking (Critical Risk)",
+          "type": "multi_action",
+          "service": "Multiple",
+          "route": "critical_risk",
+          "configuration": {
+            "slack_alert": {
+              "channel": "#billing-critical",
+              "message": "🚨 CRITICAL: {{2.customer_name}} (${{2.mrr_value}} MRR) payment failed. Risk Score: {{3.risk_score}}. Personal outreach required within 2 hours.",
+              "mentions": ["@billing_manager", "@customer_success_lead"]
+            },
+            "calendar_booking": {
+              "service": "Calendly",
+              "action": "create_priority_meeting",
+              "attendees": ["billing_manager", "account_manager"],
+              "duration": "30_minutes",
+              "priority": "urgent"
+            }
+          }
+        },
+        {
+          "module_id": 6,
+          "name": "Update Customer Health Score in Database",
+          "type": "database",
+          "service": "Google_Sheets",
+          "configuration": {
+            "spreadsheet_id": "financial_operations_data",
+            "worksheet": "customer_health_scores",
+            "action": "update_or_insert",
+            "data": {
+              "customer_id": "{{1.customer_id}}",
+              "last_payment_failure": "{{now}}",
+              "risk_score": "{{3.risk_score}}",
+              "risk_category": "{{3.risk_category}}",
+              "mrr_at_risk": "{{2.mrr_value}}",
+              "action_taken": "{{4.recommended_action}}",
+              "next_follow_up": "{{date_add(now, 3, 'days')}}"
+            }
+          }
+        },
+        {
+          "module_id": 7,
+          "name": "Log Event for Analytics",
+          "type": "webhook",
+          "service": "Custom",
+          "configuration": {
+            "webhook_url": "https://your-dashboard-api.com/events",
+            "method": "POST",
+            "body": {
+              "event_type": "payment_failed_processed",
+              "customer_id": "{{1.customer_id}}",
+              "risk_score": "{{3.risk_score}}",
+              "automation_path": "{{4.selected_route}}",
+              "timestamp": "{{now}}",
+              "revenue_at_risk": "{{2.mrr_value}}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "churn_prevention_automation",
+      "name": "Proactive Churn Prevention",
+      "trigger": "Schedule - Daily at 9 AM",
+      "priority": "High",
+      "estimated_setup_time": "60 minutes",
+      "business_impact": "High - Prevents 20-35% of potential churn",
+      "modules": [
+        {
+          "module_id": 1,
+          "name": "Daily Schedule Trigger",
+          "type": "schedule",
+          "configuration": {
+            "frequency": "daily",
+            "time": "09:00",
+            "timezone": "UTC"
+          }
+        },
+        {
+          "module_id": 2,
+          "name": "Get Active Subscriptions from Chargebee",
+          "type": "api_call",
+          "service": "Chargebee",
+          "configuration": {
+            "endpoint": "/subscriptions",
+            "method": "GET",
+            "parameters": {
+              "status[is]": "active",
+              "limit": 100,
+              "sort_by[desc]": "updated_at"
+            }
+          }
+        },
+        {
+          "module_id": 3,
+          "name": "Calculate Churn Risk for Each Customer",
+          "type": "iterator",
+          "configuration": {
+            "array": "{{2.subscriptions}}",
+            "churn_risk_algorithm": {
+              "factors": {
+                "days_since_last_login": "weight: 25",
+                "support_tickets_count": "weight: 20", 
+                "feature_usage_decline": "weight: 30",
+                "payment_issues_history": "weight: 15",
+                "plan_downgrade_requests": "weight: 10"
+              },
+              "data_sources": {
+                "usage_data": "{{analytics_api}}",
+                "support_data": "{{zendesk_api}}",
+                "payment_data": "{{stripe_api}}"
+              }
+            }
+          }
+        },
+        {
+          "module_id": 4,
+          "name": "Filter High Churn Risk Customers",
+          "type": "filter",
+          "configuration": {
+            "condition": "{{3.churn_probability}} >= 0.7",
+            "additional_filters": [
+              "{{3.customer_value}} > 50",
+              "{{3.subscription_age}} > 30"
+            ]
+          }
+        },
+        {
+          "module_id": 5,
+          "name": "Personalized Intervention Strategy",
+          "type": "router",
+          "configuration": {
+            "routes": [
+              {
+                "route_id": "high_value_customer",
+                "condition": "{{3.customer_value}} > 500",
+                "strategy": "personal_call_plus_retention_offer"
+              },
+              {
+                "route_id": "medium_value_customer",
+                "condition": "{{3.customer_value}} > 100",
+                "strategy": "personalized_email_plus_usage_consultation"
+              },
+              {
+                "route_id": "standard_customer",
+                "condition": "{{3.customer_value}} <= 100",
+                "strategy": "automated_retention_sequence"
+              }
+            ]
+          }
+        },
+        {
+          "module_id": "6a",
+          "name": "High-Value Customer Intervention",
+          "type": "multi_action",
+          "route": "high_value_customer",
+          "configuration": {
+            "actions": [
+              {
+                "type": "create_task",
+                "service": "Asana",
+                "task": {
+                  "name": "URGENT: Retention Call - {{customer_name}} (${{customer_value}} MRR)",
+                  "assignee": "account_manager",
+                  "due_date": "{{date_add(now, 1, 'day')}}",
+                  "priority": "high"
+                }
+              },
+              {
+                "type": "slack_notification",
+                "message": "🚨 High-value customer {{customer_name}} at 70%+ churn risk. Personal intervention scheduled."
+              },
+              {
+                "type": "prepare_retention_offer",
+                "discount_percentage": 20,
+                "free_months": 1,
+                "upgrade_incentive": true
+              }
+            ]
+          }
+        },
+        {
+          "module_id": "6b",
+          "name": "Medium-Value Customer Engagement",
+          "type": "email_sequence", 
+          "route": "medium_value_customer",
+          "configuration": {
+            "sequence": [
+              {
+                "day": 0,
+                "template": "usage_consultation_offer",
+                "subject": "Let's maximize your {{product_name}} results, {{customer_name}}"
+              },
+              {
+                "day": 3,
+                "template": "success_story_share",
+                "subject": "How {{similar_customer}} increased ROI by 200%"
+              },
+              {
+                "day": 7,
+                "template": "feature_spotlight",
+                "subject": "{{customer_name}}, you're missing out on this powerful feature"
+              }
+            ],
+            "personalization": {
+              "unused_features": "{{analytics.unused_features}}",
+              "usage_trends": "{{analytics.usage_decline_areas}}"
+            }
+          }
+        },
+        {
+          "module_id": 7,
+          "name": "Update Churn Prevention Dashboard",
+          "type": "database",
+          "service": "Google_Sheets",
+          "configuration": {
+            "spreadsheet_id": "churn_prevention_tracking",
+            "action": "batch_update",
+            "data_mapping": {
+              "customer_id": "{{customer_id}}",
+              "churn_probability": "{{churn_probability}}",
+              "intervention_strategy": "{{selected_strategy}}",
+              "intervention_date": "{{now}}",
+              "expected_retention_lift": "{{calculated_retention_improvement}}",
+              "revenue_at_risk": "{{customer_value}}",
+              "next_check_date": "{{date_add(now, 7, 'days')}}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "revenue_reconciliation_automation",
+      "name": "Automated Revenue Reconciliation",
+      "trigger": "Schedule - Daily at 11 PM",
+      "priority": "Medium",
+      "estimated_setup_time": "40 minutes",
+      "business_impact": "Medium - Prevents revenue leakage, ensures accuracy",
+      "modules": [
+        {
+          "module_id": 1,
+          "name": "Daily Reconciliation Trigger",
+          "type": "schedule",
+          "configuration": {
+            "frequency": "daily",
+            "time": "23:00",
+            "timezone": "UTC"
+          }
+        },
+        {
+          "module_id": 2,
+          "name": "Get Today's Stripe Payments",
+          "type": "api_call",
+          "service": "Stripe", 
+          "configuration": {
+            "endpoint": "/payment_intents",
+            "parameters": {
+              "created[gte]": "{{date_start_of_day}}",
+              "created[lt]": "{{date_end_of_day}}",
+              "status": "succeeded"
+            }
+          }
+        },
+        {
+          "module_id": 3,
+          "name": "Get Today's Chargebee Invoices",
+          "type": "api_call",
+          "service": "Chargebee",
+          "configuration": {
+            "endpoint": "/invoices",
+            "parameters": {
+              "paid_at[after]": "{{date_start_of_day}}",
+              "paid_at[before]": "{{date_end_of_day}}",
+              "status[is]": "paid"
+            }
+          }
+        },
+        {
+          "module_id": 4,
+          "name": "Cross-Reference and Identify Discrepancies",
+          "type": "custom_function",
+          "configuration": {
+            "matching_logic": {
+              "primary_key": "customer_id",
+              "amount_tolerance": 0.01,
+              "time_tolerance": "2_hours"
+            },
+            "discrepancy_types": [
+              "amount_mismatch",
+              "missing_stripe_payment", 
+              "missing_chargebee_invoice",
+              "timing_discrepancy"
+            ]
+          }
+        },
+        {
+          "module_id": 5,
+          "name": "Generate Reconciliation Report",
+          "type": "document_generator",
+          "configuration": {
+            "template": "daily_reconciliation_report",
+            "format": "excel",
+            "sections": {
+              "summary": {
+                "total_stripe_revenue": "{{2.total_amount}}",
+                "total_chargebee_revenue": "{{3.total_amount}}",
+                "discrepancy_count": "{{4.discrepancies.length}}",
+                "reconciliation_status": "{{4.status}}"
+              },
+              "discrepancies": "{{4.discrepancies}}",
+              "recommendations": "{{4.action_items}}"
+            }
+          }
+        },
+        {
+          "module_id": 6,
+          "name": "Alert if Discrepancies Found",
+          "type": "conditional_action",
+          "configuration": {
+            "condition": "{{4.discrepancies.length}} > 0",
+            "true_action": {
+              "type": "slack_alert",
+              "channel": "#finance-alerts",
+              "message": "⚠️ Revenue reconciliation found {{4.discrepancies.length}} discrepancies totaling ${{4.total_discrepancy_amount}}. Report attached.",
+              "attachment": "{{5.report_file}}"
+            },
+            "false_action": {
+              "type": "log_success",
+              "message": "✅ Daily reconciliation completed successfully. No discrepancies found."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "scenario_id": "subscription_lifecycle_automation",
+      "name": "Subscription Lifecycle Management",
+      "trigger": "Chargebee Webhook - Subscription Events",
+      "priority": "High",
+      "estimated_setup_time": "50 minutes",
+      "business_impact": "High - Optimizes customer journey, prevents revenue loss",
+      "modules": [
+        {
+          "module_id": 1,
+          "name": "Chargebee Subscription Webhook",
+          "type": "webhook",
+          "service": "Chargebee",
+          "configuration": {
+            "webhook_events": [
+              "subscription_created",
+              "subscription_trial_end_reminder",
+              "subscription_cancelled",
+              "subscription_reactivated",
+              "subscription_changed"
+            ]
+          }
+        },
+        {
+          "module_id": 2,
+          "name": "Route by Subscription Event",
+          "type": "router",
+          "configuration": {
+            "routes": [
+              {
+                "route_id": "new_subscription",
+                "condition": "{{1.event_type}} === 'subscription_created'",
+                "priority": "immediate"
+              },
+              {
+                "route_id": "trial_ending",
+                "condition": "{{1.event_type}} === 'subscription_trial_end_reminder'",
+                "priority": "urgent"
+              },
+              {
+                "route_id": "cancellation",
+                "condition": "{{1.event_type}} === 'subscription_cancelled'",
+                "priority": "critical"
+              },
+              {
+                "route_id": "reactivation",
+                "condition": "{{1.event_type}} === 'subscription_reactivated'",
+                "priority": "high"
+              }
+            ]
+          }
+        },
+        {
+          "module_id": "3a",
+          "name": "New Subscription Onboarding",
+          "type": "multi_action",
+          "route": "new_subscription",
+          "configuration": {
+            "actions": [
+              {
+                "type": "welcome_email_sequence",
+                "template": "premium_onboarding",
+                "schedule": ["immediate", "day_1", "day_3", "day_7"]
+              },
+              {
+                "type": "create_customer_success_task",
+                "service": "HubSpot",
+                "task": "Schedule onboarding call within 48 hours"
+              },
+              {
+                "type": "slack_notification",
+                "channel": "#new-customers",
+                "message": "🎉 New customer: {{customer_name}} - {{plan_name}} (${{mrr}})"
+              }
+            ]
+          }
+        },
+        {
+          "module_id": "3b",
+          "name": "Trial Ending Conversion Push",
+          "type": "urgency_campaign",
+          "route": "trial_ending",
+          "configuration": {
+            "timeline": {
+              "immediate": {
+                "action": "send_conversion_email",
+                "template": "trial_ending_urgency",
+                "incentive": "20% first month discount"
+              },
+              "6_hours": {
+                "action": "personalized_demo_offer",
+                "template": "last_chance_demo"
+              },
+              "24_hours": {
+                "action": "phone_call_scheduling",
+                "priority": "high",
+                "assignee": "sales_team"
+              }
+            }
+          }
+        },
+        {
+          "module_id": "3c",
+          "name": "Cancellation Win-Back Campaign",
+          "type": "retention_sequence",
+          "route": "cancellation",
+          "configuration": {
+            "immediate_actions": [
+              {
+                "type": "exit_survey",
+                "platform": "Typeform",
+                "questions": ["primary_reason", "alternative_solution", "price_sensitivity"]
+              },
+              {
+                "type": "retention_offer",
+                "offers": ["50% discount for 3 months", "free downgrade option", "pause subscription"]
+              }
+            ],
+            "follow_up_sequence": [
+              {
+                "delay": "30_days",
+                "action": "win_back_email",
+                "template": "we_miss_you_offer"
+              },
+              {
+                "delay": "90_days", 
+                "action": "product_update_notification",
+                "template": "new_features_announcement"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "integration_requirements": {
+    "stripe": {
+      "api_version": "2023-10-16",
+      "required_scopes": ["read_write"],
+      "webhook_endpoints": [
+        "payment_intent.payment_failed",
+        "invoice.payment_failed",
+        "customer.subscription.updated"
+      ]
+    },
+    "chargebee": {
+      "api_version": "v2",
+      "required_permissions": ["read", "write"],
+      "webhook_events": [
+        "subscription_created",
+        "subscription_cancelled", 
+        "subscription_trial_end_reminder",
+        "invoice_generated"
+      ]
+    },
+    "data_storage": {
+      "primary": "Google Sheets",
+      "backup": "Airtable",
+      "real_time_sync": true
+    },
+    "notification_channels": {
+      "slack": "#billing-alerts, #customer-success, #finance-alerts",
+      "email": "billing@company.com, finance@company.com",
+      "sms": "critical_alerts_only"
+    }
+  },
+  "kpis_and_tracking": {
+    "automation_success_metrics": [
+      {
+        "metric": "payment_recovery_rate",
+        "target": "35%",
+        "current_manual": "15%"
+      },
+      {
+        "metric": "churn_prevention_rate", 
+        "target": "25%",
+        "current_manual": "10%"
+      },
+      {
+        "metric": "reconciliation_accuracy",
+        "target": "99.9%",
+        "current_manual": "95%"
+      },
+      {
+        "metric": "response_time_to_critical_events",
+        "target": "< 15 minutes",
+        "current_manual": "4-8 hours"
+      }
+    ],
+    "financial_impact_projections": {
+      "monthly_revenue_recovery": "$15,000 - $25,000",
+      "churn_reduction_value": "$30,000 - $50,000", 
+      "operational_efficiency_savings": "$8,000 - $12,000",
+      "total_monthly_impact": "$53,000 - $87,000"
+    }
+  },
+  "implementation_roadmap": {
+    "phase_1": {
+      "duration": "Week 1-2",
+      "scenarios": ["failed_payment_recovery"],
+      "effort": "8-12 hours",
+      "expected_impact": "Immediate payment recovery improvement"
+    },
+    "phase_2": {
+      "duration": "Week 3-4", 
+      "scenarios": ["churn_prevention_automation", "subscription_lifecycle_automation"],
+      "effort": "12-16 hours",
+      "expected_impact": "Proactive customer retention"
+    },
+    "phase_3": {
+      "duration": "Week 5-6",
+      "scenarios": ["revenue_reconciliation_automation"],
+      "effort": "6-8 hours", 
+      "expected_impact": "Automated financial accuracy"
+    },
+    "optimization_phase": {
+      "duration": "Ongoing",
+      "focus": "Fine-tuning algorithms, A/B testing messaging, expanding integrations",
+      "effort": "2-4 hours per week"
+    }
+  }
+}

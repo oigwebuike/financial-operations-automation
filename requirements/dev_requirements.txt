@@ -1,0 +1,16 @@
+# Development dependencies
+pytest>=7.0.0
+pytest-cov>=3.0.0
+black>=22.0.0
+flake8>=4.0.0
+pre-commit>=2.17.0
+mypy>=0.950
+
+# Documentation
+sphinx>=4.5.0
+sphinx-rtd-theme>=1.0.0
+
+# Testing utilities
+pytest-mock>=3.7.0
+responses>=0.20.0
+factory-boy>=3.2.0
