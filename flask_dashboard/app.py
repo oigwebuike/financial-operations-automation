@@ -55,8 +55,26 @@ class StripeIntegration:
     """Stripe API integration for payment data"""
     
     def __init__(self, api_key: str):
-        stripe.api_key = api_key
-        self.client = stripe
+        if api_key and api_key not in ["demo_mode", "your_stripe_secret_key", ""]:
+            # Validate key format
+            if api_key.startswith(('sk_', 'rk_')):  # Accept both secret and restricted keys
+                stripe.api_key = api_key
+                self.client = stripe
+                self.enabled = True
+                self.key_type = "restricted" if api_key.startswith('rk_') else "secret"
+                
+                # Flask-specific logging (no Streamlit UI)
+                logger.info(f"Stripe {self.key_type} key configured successfully")
+                if self.key_type == "secret":
+                    logger.warning("Consider using a restricted key for better security")
+            else:
+                logger.error("Invalid Stripe API key format")
+                self.enabled = False
+        else:
+            self.enabled = False
+            self.key_type = "demo"
+            logger.info("Running in Stripe demo mode")
+    
     
     async def get_payment_intents(self, days: int = 30) -> List[Dict]:
         """Fetch payment intents from last N days"""
@@ -95,6 +113,30 @@ class StripeIntegration:
         except Exception as e:
             logger.error(f"Failed to fetch failed payments: {e}")
             return []
+    
+    def test_key_permissions(self) -> Dict[str, bool]:
+        """Test what permissions the current key has"""
+        if not self.enabled:
+            return {}
+        
+        permissions = {}
+        test_cases = [
+            ("payment_intents", lambda: stripe.PaymentIntent.list(limit=1)),
+            ("customers", lambda: stripe.Customer.list(limit=1)),
+            ("charges", lambda: stripe.Charge.list(limit=1)),
+            ("balance", lambda: stripe.Balance.retrieve()),
+        ]
+        
+        for name, test_func in test_cases:
+            try:
+                test_func()
+                permissions[name] = True
+            except stripe.error.PermissionError:
+                permissions[name] = False
+            except Exception:
+                permissions[name] = False
+        
+        return permissions
 
 class ChargebeeIntegration:
     """Chargebee API integration for subscription data"""
@@ -412,6 +454,7 @@ class DashboardApp:
     def run(self, host='0.0.0.0', port=5000, debug=False):
         """Run the dashboard application"""
         self.socketio.run(self.app, host=host, port=port, debug=debug)
+
 
 # Create Flask app instance
 app = DashboardApp().app

@@ -67,16 +67,31 @@ class Alert:
 class StripeIntegration:
     """Stripe API integration for payment data"""
     
+    """Stripe API integration with restricted key support"""
+    
     def __init__(self, api_key: str):
         if api_key and api_key not in ["demo_mode", "your_stripe_secret_key", ""]:
-            stripe.api_key = api_key
-            self.client = stripe
-            self.enabled = True
+            # Validate key format
+            if api_key.startswith(('sk_', 'rk_')):  # Accept both secret and restricted keys
+                stripe.api_key = api_key
+                self.client = stripe
+                self.enabled = True
+                self.key_type = "restricted" if api_key.startswith('rk_') else "secret"
+                
+                # Streamlit-specific UI feedback
+                if self.key_type == "restricted":
+                    st.sidebar.success("✅ Using Stripe Restricted Key (Secure)")
+                else:
+                    st.sidebar.warning("⚠️ Using Stripe Secret Key (Consider switching to restricted key)")
+            else:
+                st.sidebar.error("❌ Invalid Stripe API key format")
+                self.enabled = False
         else:
             self.enabled = False
+            self.key_type = "demo"
     
     def get_payment_intents(self, days: int = 30) -> List[Dict]:
-        """Fetch payment intents from last N days"""
+        """Fetch payment intents - works with restricted keys"""
         if not self.enabled:
             return self._generate_mock_payments(days)
             
@@ -87,9 +102,13 @@ class StripeIntegration:
                 limit=100
             )
             return [self._format_payment_intent(intent) for intent in intents.data]
+        except stripe.error.PermissionError as e:
+            st.error(f"❌ Stripe Permission Error: {e}")
+            st.info("💡 Make sure your restricted key has 'Payment Intents: Read' permission")
+            return self._generate_mock_payments(days)
         except Exception as e:
             logger.error(f"Stripe API error: {e}")
-            return self._generate_mock_payments(days)
+
     
     def _format_payment_intent(self, intent) -> Dict:
         """Format payment intent for dashboard"""
@@ -152,6 +171,30 @@ class StripeIntegration:
                 'payment_method': 'card'
             })
         return failed
+    
+    def test_key_permissions(self) -> Dict[str, bool]:
+        """Test what permissions the current key has"""
+        if not self.enabled:
+            return {}
+        
+        permissions = {}
+        test_cases = [
+            ("payment_intents", lambda: stripe.PaymentIntent.list(limit=1)),
+            ("customers", lambda: stripe.Customer.list(limit=1)),
+            ("charges", lambda: stripe.Charge.list(limit=1)),
+            ("balance", lambda: stripe.Balance.retrieve()),
+        ]
+        
+        for name, test_func in test_cases:
+            try:
+                test_func()
+                permissions[name] = True
+            except stripe.error.PermissionError:
+                permissions[name] = False
+            except Exception:
+                permissions[name] = False
+        
+        return permissions
 
 class ChargebeeIntegration:
     """Chargebee API integration for subscription data"""
@@ -655,7 +698,8 @@ def get_cached_metrics():
 @st.cache_data(ttl=600)
 def generate_revenue_chart():
     """Generate revenue trend chart"""
-    dates = pd.date_range(start='2024-01-01', end='2024-12-31', freq='M')
+    dates = pd.date_range(start='2024-01-01', end='2024-12-31', freq='ME')
+
     base_revenue = 45000
     growth_rate = 0.08
     seasonal_factor = 1 + 0.1 * np.sin(2 * np.pi * np.arange(len(dates)) / 12)
@@ -988,7 +1032,7 @@ def render_advanced_analytics():
             st.write("**Revenue Forecasting**")
             
             # Generate forecast data
-            dates = pd.date_range(start='2024-01-01', end='2025-06-30', freq='M')
+            dates = pd.date_range(start='2024-01-01', end='2025-06-30', freq='ME')
             actual_data = dates[:12]
             forecast_data = dates[12:]
             

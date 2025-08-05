@@ -18,12 +18,22 @@ class StripeIntegration:
     """Stripe API integration for payment data"""
     
     def __init__(self, api_key: str):
-        if api_key and api_key != "your_stripe_secret_key":
-            stripe.api_key = api_key
-            self.client = stripe
-            self.enabled = True
+        if api_key and api_key not in ["demo_mode", "your_stripe_secret_key", ""]:
+            # Validate key format
+            if api_key.startswith(('sk_', 'rk_')):  # Accept both secret and restricted keys
+                stripe.api_key = api_key
+                self.client = stripe
+                self.enabled = True
+                self.key_type = "restricted" if api_key.startswith('rk_') else "secret"
+                
+                # Component-level logging (no UI feedback here)
+                logger.info(f"Stripe {self.key_type} key configured in integrations component")
+            else:
+                logger.error("Invalid Stripe API key format")
+                self.enabled = False
         else:
             self.enabled = False
+            self.key_type = "demo"
     
     def get_payment_intents(self, days: int = 30) -> List[Dict]:
         """Fetch payment intents from last N days"""
@@ -100,6 +110,30 @@ class StripeIntegration:
                 'payment_method': 'card'
             })
         return failed
+    
+    def test_key_permissions(self) -> Dict[str, bool]:
+        """Test what permissions the current key has"""
+        if not self.enabled:
+            return {}
+        
+        permissions = {}
+        test_cases = [
+            ("payment_intents", lambda: stripe.PaymentIntent.list(limit=1)),
+            ("customers", lambda: stripe.Customer.list(limit=1)),
+            ("charges", lambda: stripe.Charge.list(limit=1)),
+            ("balance", lambda: stripe.Balance.retrieve()),
+        ]
+        
+        for name, test_func in test_cases:
+            try:
+                test_func()
+                permissions[name] = True
+            except stripe.error.PermissionError:
+                permissions[name] = False
+            except Exception:
+                permissions[name] = False
+        
+        return permissions
 
 class ChargebeeIntegration:
     """Chargebee API integration for subscription data"""
