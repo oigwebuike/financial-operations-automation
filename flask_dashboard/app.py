@@ -76,7 +76,7 @@ class StripeIntegration:
             logger.info("Running in Stripe demo mode")
     
     
-    async def get_payment_intents(self, days: int = 30) -> List[Dict]:
+    def get_payment_intents(self, days: int = 30) -> List[Dict]:
         """Fetch payment intents from last N days"""
         try:
             since = int((datetime.now() - timedelta(days=days)).timestamp())
@@ -102,7 +102,7 @@ class StripeIntegration:
             'payment_method': intent.charges.data[0].payment_method_details.type if intent.charges.data else 'unknown'
         }
     
-    async def get_failed_payments(self) -> List[Dict]:
+    def get_failed_payments(self) -> List[Dict]:
         """Get failed payments requiring attention"""
         try:
             failed_intents = self.client.PaymentIntent.list(
@@ -150,7 +150,7 @@ class ChargebeeIntegration:
             'Content-Type': 'application/json'
         }
     
-    async def get_subscriptions(self, status: str = None) -> List[Dict]:
+    def get_subscriptions(self, status: str = None) -> List[Dict]:
         """Fetch subscriptions with optional status filter"""
         try:
             url = f"{self.base_url}/subscriptions"
@@ -180,7 +180,7 @@ class ChargebeeIntegration:
             'next_billing_at': datetime.fromtimestamp(sub['next_billing_at']) if sub.get('next_billing_at') else None
         }
     
-    async def get_invoices(self, status: str = None) -> List[Dict]:
+    def get_invoices(self, status: str = None) -> List[Dict]:
         """Fetch invoices with optional status filter"""
         try:
             url = f"{self.base_url}/invoices"
@@ -217,13 +217,13 @@ class WorkflowEngine:
         self.chargebee = chargebee_client
         self.alerts = []
     
-    async def reconcile_payments(self) -> Dict[str, Any]:
+    def reconcile_payments(self) -> Dict[str, Any]:
         """Reconcile payments between Stripe and Chargebee"""
         logger.info("Starting payment reconciliation...")
         
         # Get data from both systems
-        stripe_payments = await self.stripe.get_payment_intents()
-        chargebee_invoices = await self.chargebee.get_invoices(status='paid')
+        stripe_payments = self.stripe.get_payment_intents()
+        chargebee_invoices = self.chargebee.get_invoices(status='paid')
         
         # Create lookup dictionaries
         stripe_by_customer = defaultdict(list)
@@ -268,10 +268,10 @@ class WorkflowEngine:
             'last_reconciled': datetime.now()
         }
     
-    async def detect_churn_risk(self) -> List[Dict]:
+    def detect_churn_risk(self) -> List[Dict]:
         """Identify customers at risk of churning"""
-        subscriptions = await self.chargebee.get_subscriptions()
-        failed_payments = await self.stripe.get_failed_payments()
+        subscriptions = self.chargebee.get_subscriptions()
+        failed_payments = self.stripe.get_failed_payments()
         
         # Simple churn risk scoring
         risk_customers = []
@@ -307,11 +307,11 @@ class WorkflowEngine:
         
         return sorted(risk_customers, key=lambda x: x['risk_score'], reverse=True)
     
-    async def calculate_metrics(self) -> BillingMetrics:
+    def calculate_metrics(self) -> BillingMetrics:
         """Calculate key billing metrics"""
-        subscriptions = await self.chargebee.get_subscriptions(status='active')
-        failed_payments = await self.stripe.get_failed_payments()
-        pending_invoices = await self.chargebee.get_invoices(status='payment_due')
+        subscriptions = self.chargebee.get_subscriptions(status='active')
+        failed_payments = self.stripe.get_failed_payments()
+        pending_invoices = self.chargebee.get_invoices(status='payment_due')
         
         # Calculate MRR and ARR
         mrr = sum(sub['mrr'] for sub in subscriptions)
@@ -319,7 +319,7 @@ class WorkflowEngine:
         
         # Calculate churn rate (simplified)
         total_subs = len(subscriptions)
-        churned_subs = len(await self.chargebee.get_subscriptions(status='cancelled'))
+        churned_subs = len(self.chargebee.get_subscriptions(status='cancelled'))
         churn_rate = (churned_subs / (total_subs + churned_subs)) * 100 if total_subs > 0 else 0
         
         # Placeholder calculations (would need historical data)
@@ -368,18 +368,18 @@ class DashboardApp:
             return jsonify({'status': 'healthy', 'timestamp': datetime.now().isoformat()})
         
         @self.app.route('/api/metrics')
-        async def get_metrics():
-            metrics = await self.workflow.calculate_metrics()
+        def get_metrics():
+            metrics = self.workflow.calculate_metrics()
             return jsonify(asdict(metrics))
         
         @self.app.route('/api/reconciliation')
-        async def run_reconciliation():
-            result = await self.workflow.reconcile_payments()
+        def run_reconciliation():
+            result = self.workflow.reconcile_payments()
             return jsonify(result)
         
         @self.app.route('/api/churn-risk')
-        async def get_churn_risk():
-            risk_customers = await self.workflow.detect_churn_risk()
+        def get_churn_risk():
+            risk_customers = self.workflow.detect_churn_risk()
             return jsonify(risk_customers)
         
         @self.app.route('/api/alerts')
@@ -387,9 +387,9 @@ class DashboardApp:
             return jsonify([asdict(alert) for alert in self.workflow.alerts[-10:]])
         
         @self.app.route('/api/charts/revenue-trend')
-        async def revenue_trend_chart():
+        def revenue_trend_chart():
             # Generate sample data (would use real historical data)
-            dates = pd.date_range(start='2024-01-01', end='2024-12-31', freq='M')
+            dates = pd.date_range(start='2024-01-01', end='2024-12-31', freq='ME')
             revenue = np.random.randint(50000, 100000, len(dates)) + np.arange(len(dates)) * 2000
             
             fig = go.Figure(data=go.Scatter(
@@ -416,40 +416,40 @@ class DashboardApp:
         def handle_connect():
             logger.info('Client connected to dashboard')
         
-        async def monitor_billing_health():
-            """Background task to monitor billing health"""
-            while True:
-                try:
-                    # Run reconciliation
-                    reconciliation = await self.workflow.reconcile_payments()
+        # async def monitor_billing_health():
+            # """Background task to monitor billing health"""
+            # while True:
+            #     try:
+            #         # Run reconciliation
+            #         reconciliation = await self.workflow.reconcile_payments()
                     
-                    # Calculate metrics
-                    metrics = await self.workflow.calculate_metrics()
+            #         # Calculate metrics
+            #         metrics = await self.workflow.calculate_metrics()
                     
-                    # Check for churn risk
-                    churn_risk = await self.workflow.detect_churn_risk()
+            #         # Check for churn risk
+            #         churn_risk = await self.workflow.detect_churn_risk()
                     
-                    # Emit updates to connected clients
-                    self.socketio.emit('metrics_update', asdict(metrics))
-                    self.socketio.emit('churn_update', churn_risk[:5])  # Top 5 risk customers
+            #         # Emit updates to connected clients
+            #         self.socketio.emit('metrics_update', asdict(metrics))
+            #         self.socketio.emit('churn_update', churn_risk[:5])  # Top 5 risk customers
                     
-                    # Check for critical alerts
-                    if metrics.failed_payments > 10:
-                        alert = Alert(
-                            id=f"failed_payments_{datetime.now().isoformat()}",
-                            severity="critical",
-                            message=f"High number of failed payments: {metrics.failed_payments}",
-                            timestamp=datetime.now(),
-                            source="workflow"
-                        )
-                        self.workflow.alerts.append(alert)
-                        self.socketio.emit('new_alert', asdict(alert))
+            #         # Check for critical alerts
+            #         if metrics.failed_payments > 10:
+            #             alert = Alert(
+            #                 id=f"failed_payments_{datetime.now().isoformat()}",
+            #                 severity="critical",
+            #                 message=f"High number of failed payments: {metrics.failed_payments}",
+            #                 timestamp=datetime.now(),
+            #                 source="workflow"
+            #             )
+            #             self.workflow.alerts.append(alert)
+            #             self.socketio.emit('new_alert', asdict(alert))
                     
-                    await asyncio.sleep(300)  # Run every 5 minutes
+            #         await asyncio.sleep(300)  # Run every 5 minutes
                     
-                except Exception as e:
-                    logger.error(f"Background monitoring error: {e}")
-                    await asyncio.sleep(60)
+            #     except Exception as e:
+            #         logger.error(f"Background monitoring error: {e}")
+            #         await asyncio.sleep(60)
     
     def run(self, host='0.0.0.0', port=5000, debug=False):
         """Run the dashboard application"""
